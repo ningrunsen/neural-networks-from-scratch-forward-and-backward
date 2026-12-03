@@ -283,7 +283,38 @@ def make_optimizer(params, lr=1e-2, kind='sgd'):
         update(params,grads)
 
         return params
-    
+    if kind =='adam':
+      beta1 =0.9
+      beta2 = 0.999
+      eps =1e-8
+      m={}
+      v={}
+      t=0
+      def update(p,g):
+        if isinstance(p,(tuple,list)):
+          for pi,gi in zip(p,g):
+            update(pi,gi)
+        elif isinstance(p,dict):
+          for key in p:
+            update(p[key],g[key])
+        else:
+          key=id(p)
+          if key not in m:
+            m[key] = np.zeros_like(p)
+            v[key] =np.zeros_like(p)
+          m[key]=beta1*m[key] +(1-beta1)*g
+          v[key] =beta2*v[key] +(1-beta2)*g**2
+
+          m_hat = m[key]/(1-beta1**t)
+          v_hat = v[key]/(1-beta2**t)
+
+          p-=lr*m_hat/(np.sqrt(v_hat)+eps)
+
+      def step(grads):
+        nonlocal t
+        t+=1
+        update(params,grads)
+        
 
     return {
       'step': step
@@ -358,8 +389,77 @@ def train(model, loss_fn, optimizer, x, y, epochs, batch_size, seed=0):
     
     return history
 
-# Step 12 - design_network (not yet solved)
-# TODO: implement
+# Step 12 - design_network
+def design_network(input_dim, num_classes, seed=0):
+    """Design and train a net that solves a nonlinear classification task.
+
+    Inputs:
+      input_dim: int, feature dimension
+      num_classes: int, number of classes
+      seed: int, RNG seed for reproducibility
+
+    Returns:
+      model: trained sequential model (forward/backward/params)
+      metrics: dict with
+        'accuracy': float >= 0.90 on an evaluation set,
+        'x': np.ndarray (N, input_dim) eval features (N >= 50),
+        'y': np.ndarray (N,) integer eval labels.
+      The eval set (x, y) must not be linearly separable to high accuracy
+      (< 0.82 for a linear classifier), and the model's true accuracy on
+      it must match metrics['accuracy'] and be >= 0.90.
+    """
+    import numpy as np
+    SEED = seed
+    EPOCHS = 1000
+    BATCH_SIZE = 100
+
+    rng = np.random.default_rng(SEED)
+    x = rng.uniform(-1,1, size = (1000,input_dim))
+    y = (np.abs(x[:, 0]) > 0.5).astype(int)
+
+    def eval(model,x,y):
+      
+      logits,_ = model['forward'](x)
+      y_pred = logits.argmax(axis=1)
+      accuracy = np.sum(y_pred==y)/y.shape[0]
+
+      return {
+        'accuracy':accuracy,
+        'x':x,
+        'y':y
+      }
+    def train_test_split(x,y,rng,ratio=0.8):
+      idxs = rng.permutation(x.shape[0])
+      train_end = int(x.shape[0]*ratio)
+      train_idxs = idxs[:train_end]
+      test_idxs = idxs[train_end:]
+
+      return x[train_idxs],y[train_idxs],x[test_idxs],y[test_idxs]
+
+
+
+
+    x_train,y_train,x_test,y_test = train_test_split(x,y,rng)
+    layer_1 = make_dense(input_dim,16,initialize_weights)
+    layer_2 = make_activation()
+    layer_3 = make_dense(16,32,initialize_weights)
+    layer_4 = make_activation()
+    layer_5 = make_dense(32,num_classes,initialize_weights)
+  
+
+    layers = [layer_1,layer_2,layer_3,layer_4, layer_5]
+
+    model = make_sequential(layers)
+
+    params = model['params']
+    loss_fn = make_loss()
+    optimizer = make_optimizer(params)
+
+    history = train(model,loss_fn, optimizer,x_train,y_train,EPOCHS,BATCH_SIZE,SEED)
+
+    metrics = eval(model,x_test,y_test)
+
+    return (model,metrics)
 
 # Step 13 - improve_generalization (not yet solved)
 # TODO: implement
