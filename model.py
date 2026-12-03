@@ -411,10 +411,10 @@ def design_network(input_dim, num_classes, seed=0):
     import numpy as np
     SEED = seed
     EPOCHS = 1000
-    BATCH_SIZE = 1000
+    BATCH_SIZE = 100
     np.random.seed(SEED)
     rng = np.random.default_rng(SEED)
-    x = rng.uniform(-1,1, size = (10000,input_dim))
+    x = rng.uniform(-1,1, size = (1000,input_dim))
     y = (np.abs(x[:, 0]) > 0.5).astype(int)
 
     def eval(model,x,y):
