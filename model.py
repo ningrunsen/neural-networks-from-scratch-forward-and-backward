@@ -208,7 +208,7 @@ def make_sequential(layers):
       return (x,caches)
 
     def backward(dout, caches):
-        # fn = [layer['backward'] for layer in layers]
+       
         grads_list = [None]*n
         for i in reversed(range(n)):
 
