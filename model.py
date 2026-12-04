@@ -461,6 +461,195 @@ def design_network(input_dim, num_classes, seed=0):
 
     return (model,metrics)
 
-# Step 13 - improve_generalization (not yet solved)
-# TODO: implement
+# Step 13 - improve_generalization
+def improve_generalization(baseline_model_fn, x_train, y_train,
+                           x_val, y_val, seed=0):
+
+    def make_optimizer(params, lr=0.05,
+                       weight_decay=0.01, reg=True):
+
+        def update(p, g):
+            if isinstance(p, (tuple, list)):
+                for pi, gi in zip(p, g):
+                    update(pi, gi)
+
+            elif isinstance(p, dict):
+                for key in p:
+                    update(p[key], g[key])
+
+            else:
+                if p.ndim >= 2 and reg:
+                    g = g + weight_decay * p
+
+                p -= lr * g
+
+        def step(grads):
+            update(params, grads)
+
+        return {'step': step}
+
+    loss_fn = make_loss(kind='cross_entropy')
+
+    # Generalized cross-entropy
+    def robust_loss(logits, labels):
+        q = 0.7
+        n = logits.shape[0]
+
+        logits = logits - np.max(
+            logits, axis=1, keepdims=True
+        )
+
+        exp_logits = np.exp(logits)
+
+        p = exp_logits / np.sum(
+            exp_logits, axis=1, keepdims=True
+        )
+
+        p_true = p[np.arange(n), labels]
+
+        loss = np.mean((1 - p_true**q) / q)
+
+        y_onehot = np.zeros_like(p)
+        y_onehot[np.arange(n), labels] = 1
+
+        d_logits = (
+            p_true[:, None]**q * (p - y_onehot)
+        ) / n
+
+        return float(loss), d_logits
+
+    def eval(model, x, y):
+        logits, _ = model['forward'](x)
+        y_pred = logits.argmax(axis=1)
+
+        return {
+            'accuracy': float(np.mean(y_pred == y)),
+            'y_pred': y_pred
+        }
+
+    # Configuration
+    BATCH_SIZE = 10
+    MAX_EPOCHS = 300
+    PATIENCE = 15
+    MIN_DELTA = 1e-5
+
+    # Train the unregularized baseline
+    np.random.seed(seed)
+    model_unreg = baseline_model_fn()
+
+    optimizer_unreg = make_optimizer(
+        model_unreg['params'],
+        lr=0.05,
+        reg=False
+    )
+
+    train(
+        model_unreg,
+        loss_fn,
+        optimizer_unreg,
+        x_train,
+        y_train,
+        epochs=70,
+        batch_size=BATCH_SIZE,
+        seed=seed
+    )
+
+    # Internal validation split for early stopping
+    rng = np.random.default_rng(seed)
+    indices = rng.permutation(len(x_train))
+
+    split = int(len(x_train) * 0.8)
+
+    train_idx = indices[:split]
+    val_idx = indices[split:]
+
+    x_subtrain = x_train[train_idx]
+    y_subtrain = y_train[train_idx]
+
+    x_internal_val = x_train[val_idx]
+    y_internal_val = y_train[val_idx]
+
+    # Initialize model for early stopping
+    np.random.seed(seed)
+    model_reg = baseline_model_fn()
+
+    optimizer_reg = make_optimizer(
+        model_reg['params'],
+        lr=0.05,
+        weight_decay=0.01,
+        reg=True
+    )
+
+    best_loss = float('inf')
+    best_epoch = 1
+    wait = 0
+
+    # Early stopping
+    for epoch in range(MAX_EPOCHS):
+
+        train(
+            model_reg,
+            robust_loss,
+            optimizer_reg,
+            x_subtrain,
+            y_subtrain,
+            epochs=1,
+            batch_size=BATCH_SIZE,
+            seed=seed + epoch
+        )
+
+        # Monitor internal validation cross-entropy
+        logits, _ = model_reg['forward'](
+            x_internal_val
+        )
+
+        val_loss, _ = loss_fn(
+            logits, y_internal_val
+        )
+
+        if val_loss < best_loss - MIN_DELTA:
+            best_loss = val_loss
+            best_epoch = epoch + 1
+            wait = 0
+
+        else:
+            wait += 1
+
+        if wait >= PATIENCE:
+            break
+
+    # Reinitialize and train on all training samples
+    np.random.seed(seed)
+    model_reg = baseline_model_fn()
+
+    optimizer_reg = make_optimizer(
+        model_reg['params'],
+        lr=0.05,
+        weight_decay=0.01,
+        reg=True
+    )
+
+    for epoch in range(best_epoch):
+
+        train(
+            model_reg,
+            robust_loss,
+            optimizer_reg,
+            x_train,
+            y_train,
+            epochs=1,
+            batch_size=BATCH_SIZE,
+            seed=seed + epoch
+        )
+
+    # Final evaluation on untouched validation data
+    metrics_reg = eval(model_reg, x_val, y_val)
+    metrics_unreg = eval(model_unreg, x_val, y_val)
+
+    return {
+        'val_accuracy': metrics_reg['accuracy'],
+        'baseline_val_accuracy': metrics_unreg['accuracy'],
+        'predictions': metrics_reg['y_pred'],
+        'model': model_reg
+    }
 
